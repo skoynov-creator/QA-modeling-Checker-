@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MATCHPOINT — 3D QC Reviewer</title>
+<script type="module" src="https://cdnjs.cloudflare.com/ajax/libs/model-viewer/4.1.0/model-viewer.min.js"></script>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">MP</span>
+      <span class="brand-name">Matchpoint</span>
+      <span class="brand-sub">3D QC · авто-турнтейбл + ТЗ</span>
+    </div>
+    <div class="topbar-right">
+      <button class="key-btn" id="keyBtn"><span class="key-dot"></span>Ключи API</button>
+      <button class="reset-btn" id="resetBtn">Сбросить сессию</button>
+    </div>
+  </header>
+
+  <div class="key-panel" id="keyPanel">
+    <div class="key-panel-row">
+      <label>Claude API key</label>
+      <input type="password" id="claudeKeyInput" placeholder="sk-ant-...">
+    </div>
+    <div class="key-panel-row">
+      <label>Gemini API key <span class="key-panel-free">бесплатно</span></label>
+      <input type="password" id="geminiKeyInput" placeholder="AQ...">
+    </div>
+    <div class="key-panel-actions">
+      <button id="keySaveBtn">Сохранить в этом браузере</button>
+      <button class="clear-key" id="keyClearBtn">Очистить оба</button>
+    </div>
+    <div class="key-hint">
+      Эта версия работает без сервера (для GitHub Pages) — ключи хранятся только в
+      <b>localStorage вашего браузера на этом устройстве</b> и уходят напрямую из браузера
+      в api.anthropic.com / Google, без посредника. ⚠️ Это значит, что ключ виден в
+      DevTools браузера (вкладка Network) — не годится для общего/публичного компьютера
+      и не стоит вставлять сюда «боевой» платный ключ с большим лимитом на чужом
+      устройстве. Каждый коллега, тестирующий приложение, вписывает <b>свой собственный</b>
+      ключ — ключи никуда не передаются и не видны другим людям, кроме как в их же
+      браузере.<br>
+      Claude: <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a> ·
+      Gemini (бесплатно, без карты): <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>
+    </div>
+  </div>
+
+  <div class="workflow">
+    <div class="wf-step" data-step="1"><span class="wf-num">1</span> Загрузить модель</div>
+    <div class="wf-step" data-step="2"><span class="wf-num">2</span> Референсы + ТЗ</div>
+    <div class="wf-step" data-step="3"><span class="wf-num">3</span> Авто-турнтейбл</div>
+    <div class="wf-step" data-step="4"><span class="wf-num">4</span> Проверка</div>
+  </div>
+
+  <div class="main three-col">
+
+    <!-- ============ COLUMN 1 — MODEL + DETERMINISTIC STATS ============ -->
+    <section class="panel panel-model">
+      <div class="panel-head">
+        <h3><span class="panel-num">1</span> Модель</h3>
+        <label class="panel-action" for="glbInput">Заменить .glb</label>
+        <input type="file" id="glbInput" accept=".glb">
+      </div>
+
+      <div class="panel-body viewport-stage" id="viewportStage">
+        <div class="dropzone" id="dropzone">
+          <div class="dropzone-icon">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+          </div>
+          <h2>Перетащите .glb сюда</h2>
+          <p>Только .glb, без внешних ассетов.<br>Статы и турнтейбл посчитаются автоматически.</p>
+          <label class="browse-btn" for="glbInput">Выбрать файл</label>
+        </div>
+
+        <model-viewer id="viewer" style="display:none" camera-controls exposure="1" shadow-intensity="0.8"></model-viewer>
+        <div class="reticle" id="reticle" style="display:none">
+          <span class="tl"></span><span class="tr"></span><span class="bl"></span><span class="br"></span>
+        </div>
+        <div class="zoom-controls" id="zoomControls" style="display:none">
+          <button id="zoomInBtn" title="Приблизить">+</button>
+          <button id="zoomOutBtn" title="Отдалить">&minus;</button>
+          <button id="zoomResetBtn" title="Сбросить масштаб">⤢</button>
+        </div>
+      </div>
+
+      <div class="panel-foot stats-foot" id="statsFoot" style="display:none">
+        <div class="stats-head">
+          <span>Автоматические статы (без ИИ, из самого файла)</span>
+          <span class="stats-status" id="statsStatus">считаю...</span>
+        </div>
+        <div class="stats-grid" id="statsGrid"></div>
+      </div>
+    </section>
+
+    <!-- ============ COLUMN 2 — REFERENCES + ТЗ ============ -->
+    <section class="panel panel-refs">
+      <div class="panel-head">
+        <h3><span class="panel-num">2</span> Референсы и ТЗ</h3>
+        <label class="panel-action add-view-btn" for="refInput">+ добавить</label>
+        <input type="file" id="refInput" accept="image/*" multiple>
+      </div>
+
+      <div class="views-list" id="viewsList"></div>
+      <div class="ref-empty" id="refEmpty">
+        Загрузите один или несколько референсов (фото/арт, любые ракурсы — можно не совпадающие с моделью).
+      </div>
+
+      <div class="spec-form">
+        <div class="spec-row">
+          <label>Целевая высота, см</label>
+          <input type="number" id="specHeight" placeholder="например 180" min="0">
+        </div>
+        <div class="spec-row">
+          <label>Макс. полигонов (трисов)</label>
+          <input type="number" id="specTriangles" placeholder="например 50000" min="0">
+        </div>
+        <div class="spec-row">
+          <label>Макс. материалов</label>
+          <input type="number" id="specMaterials" placeholder="например 1" min="0">
+        </div>
+        <div class="spec-row">
+          <label>Мин. разрешение текстур, px</label>
+          <input type="number" id="specTexRes" placeholder="например 2048" min="0">
+        </div>
+        <div class="spec-row spec-row-wide">
+          <label>Текст ТЗ / заметки для ИИ (стиль, материалы, что важно проверить)</label>
+          <textarea id="specNotes" rows="4" placeholder="Например: персонаж в стиле лоу-поли стилизации, кожаная броня, акцент на силуэт плеч..."></textarea>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ COLUMN 3 — CHECK (deterministic + AI) ============ -->
+    <section class="panel panel-compare">
+      <div class="panel-head">
+        <h3><span class="panel-num">3</span> Проверка</h3>
+      </div>
+
+      <div class="panel-body compare-body" id="compareBody">
+
+        <div class="spec-checks" id="specChecks" style="display:none">
+          <div class="spec-checks-head">Автоматические проверки ТЗ (мгновенно, без ИИ)</div>
+          <div id="specChecksList"></div>
+        </div>
+
+        <div class="turntable-block">
+          <div class="turntable-head">
+            <span>Авто-турнтейбл</span>
+            <select id="turntableCount">
+              <option value="4">4 ракурса</option>
+              <option value="8" selected>8 ракурсов</option>
+              <option value="12">12 ракурсов</option>
+            </select>
+            <button class="capture-btn" id="captureBtn" disabled>📸 Снять турнтейбл</button>
+          </div>
+          <div class="turntable-strip" id="turntableStrip"></div>
+          <div class="turntable-progress" id="turntableProgress" style="display:none"></div>
+        </div>
+
+        <div class="mode-toggle" id="modeToggle">
+          <button class="active" data-mode="claude">Claude API</button>
+          <button data-mode="gemini">Gemini (бесплатно)</button>
+          <button data-mode="localai">Локальная нейросеть</button>
+          <button data-mode="local">Быстрая эвристика</button>
+        </div>
+        <div class="mode-note" id="modeNote"></div>
+        <div class="ai-progress" id="aiProgress" style="display:none"></div>
+
+        <div class="compare-actions">
+          <button class="analyze-btn" id="analyzeBtn" disabled>Запустить ИИ-проверку</button>
+        </div>
+
+        <div id="errorBox"></div>
+        <div id="resultBox"></div>
+      </div>
+    </section>
+
+  </div>
+
+  <footer class="report-footer" id="reportFooter" style="display:none">
+    <span class="report-hint">Отчёт готов.</span>
+    <button class="copy-btn" id="copyReportBtn">Скопировать полный отчёт</button>
+  </footer>
+
+</div>
+<script type="module" src="gltf-stats.js"></script>
+<script type="module">
+import { AutoProcessor, AutoModelForVision2Seq, load_image } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.3.3';
+
+const MODEL_ID = 'HuggingFaceTB/SmolVLM-256M-Instruct';
+let processorPromise = null;
+let modelPromise = null;
+function hasWebGPU() { return typeof navigator !== 'undefined' && !!navigator.gpu; }
+
+async function ensureLoaded(onProgress) {
+  processorPromise ??= AutoProcessor.from_pretrained(MODEL_ID, { progress_callback: onProgress });
+  modelPromise ??= AutoModelForVision2Seq.from_pretrained(MODEL_ID, {
+    dtype: { embed_tokens: 'fp16', vision_encoder: 'q4', decoder_model_merged: 'q4' },
+    device: hasWebGPU() ? 'webgpu' : 'wasm',
+    progress_callback: onProgress
+  });
+  return Promise.all([processorPromise, modelPromise]);
+}
+
+const PROMPT = 'Сравни два изображения: первое — фото-референс (эталон), второе — рендер 3D-модели. ' +
+  'Не комментируй освещение, фон и то, что ракурсы немного не совпадают. Опиши по-русски коротким списком ' +
+  '(каждый пункт с новой строки, начиная с "-"), чем форма, пропорции и силуэт модели отличаются от референса. ' +
+  'Если явных отличий нет, напиши одну строку об этом.';
+
+window.matchpointLocalAI = {
+  device: hasWebGPU() ? 'webgpu' : 'wasm',
+  async analyze(refDataUrl, renderDataUrl, onProgress) {
+    const [processor, model] = await ensureLoaded(onProgress);
+    const [refImg, rndImg] = await Promise.all([load_image(refDataUrl), load_image(renderDataUrl)]);
+    const messages = [{ role: 'user', content: [{ type: 'image' }, { type: 'image' }, { type: 'text', text: PROMPT }] }];
+    const text = processor.apply_chat_template(messages, { add_generation_prompt: true });
+    const inputs = await processor(text, [refImg, rndImg], { do_image_splitting: false });
+    const generated_ids = await model.generate({
+      ...inputs,
+      max_new_tokens: 250,
+      repetition_penalty: 1.3,
+      no_repeat_ngram_size: 3
+    });
+    const generated_texts = processor.batch_decode(
+      generated_ids.slice(null, [inputs.input_ids.dims.at(-1), null]),
+      { skip_special_tokens: true }
+    );
+    return (generated_texts[0] || '').trim();
+  }
+};
+</script>
+<script src="app.js"></script>
+</body>
+</html>
