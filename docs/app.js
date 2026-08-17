@@ -53,6 +53,11 @@
   const analyzeBtn = document.getElementById('analyzeBtn');
   const errorBox = document.getElementById('errorBox');
   const resultBox = document.getElementById('resultBox');
+  const qaPanel = document.getElementById('qaPanel');
+  const qaMetrics = document.getElementById('qaMetrics');
+  const qaClearBtn = document.getElementById('qaClearBtn');
+  const qaAddFnBtn = document.getElementById('qaAddFnBtn');
+  const qaAddTnBtn = document.getElementById('qaAddTnBtn');
 
   const reportFooter = document.getElementById('reportFooter');
   const copyReportBtn = document.getElementById('copyReportBtn');
@@ -748,6 +753,98 @@
     }
   }
 
+  // ---------- QA ACCURACY LOG (TP/FP/FN/TN → Precision/Recall/F1/Accuracy) ----------
+  // Логика 1-в-1 портирована из коллеги: "positive" = "есть проблема".
+  // ai/real ∈ {yes, partial, no}; yes = "всё в порядке", partial/no = "проблема есть".
+  const QA_LOG_KEY = 'matchpoint_qa_log';
+  function loadQaLog() {
+    try { const raw = localStorage.getItem(QA_LOG_KEY); return raw ? JSON.parse(raw) : []; }
+    catch (e) { return []; }
+  }
+  function saveQaLog() {
+    try { localStorage.setItem(QA_LOG_KEY, JSON.stringify(state.qaLog)); } catch (e) { /* storage unavailable */ }
+  }
+  state.qaLog = loadQaLog();
+
+  function classifyQaCase(ai, real) {
+    const flagged = ai !== 'yes';
+    const problem = real !== 'yes';
+    if (flagged) return problem ? 'TP' : 'FP';
+    return problem ? 'FN' : 'TN';
+  }
+
+  function computeQaMetrics() {
+    const reviewed = state.qaLog.filter((c) => c.ai && c.real);
+    const M = { TP: 0, FP: 0, FN: 0, TN: 0 };
+    reviewed.forEach((c) => { M[classifyQaCase(c.ai, c.real)]++; });
+    const total = reviewed.length;
+    const prec = (M.TP + M.FP) ? M.TP / (M.TP + M.FP) : (M.FN ? 0 : 1);
+    const rec = (M.TP + M.FN) ? M.TP / (M.TP + M.FN) : 1;
+    const f1 = (2 * M.TP + M.FP + M.FN) ? (2 * M.TP) / (2 * M.TP + M.FP + M.FN) : 1;
+    const acc = total ? (M.TP + M.TN) / total : 1;
+    return { M, total, prec, rec, f1, acc };
+  }
+
+  function qaPct(v) { return v == null ? '—' : `${Math.round(v * 100)}%`; }
+
+  function renderQaPanel() {
+    const { M, total, prec, rec, f1, acc } = computeQaMetrics();
+    const pending = state.qaLog.filter((c) => !(c.ai && c.real)).length;
+    qaMetrics.innerHTML = `
+      <div class="qa-score-row">
+        <div class="qa-score"><span class="qa-score-value">${qaPct(f1)}</span><span class="qa-score-label">F1</span></div>
+        <div class="qa-score"><span class="qa-score-value">${qaPct(prec)}</span><span class="qa-score-label">Precision</span></div>
+        <div class="qa-score"><span class="qa-score-value">${qaPct(rec)}</span><span class="qa-score-label">Recall</span></div>
+        <div class="qa-score"><span class="qa-score-value">${qaPct(acc)}</span><span class="qa-score-label">Accuracy</span></div>
+      </div>
+      <div class="qa-counts">
+        <span class="qa-count tp">TP ${M.TP}</span>
+        <span class="qa-count fp">FP ${M.FP}</span>
+        <span class="qa-count fn">FN ${M.FN}</span>
+        <span class="qa-count tn">TN ${M.TN}</span>
+        ${pending ? `<span class="qa-count pending">Ещё не оценено: ${pending}</span>` : ''}
+      </div>
+      <div class="qa-total">Всего оценённых случаев: ${total}</div>
+    `;
+  }
+
+  function addQaCase(label, ai, real) {
+    state.qaLog.push({ id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, ts: Date.now(), label, ai, real });
+    saveQaLog();
+    renderQaPanel();
+  }
+
+  function registerResultIssuesForQa() {
+    if (!state.result || !state.result.issues) return;
+    state.result.issues.forEach((issue) => {
+      if (issue.qaId) return;
+      const id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      issue.qaId = id;
+      state.qaLog.push({ id, ts: Date.now(), label: `${issue.area}: ${issue.note}`.slice(0, 200), ai: 'no', real: null });
+    });
+    saveQaLog();
+  }
+
+  qaClearBtn.addEventListener('click', () => {
+    if (!confirm('Очистить всю накопленную историю оценки точности (TP/FP/FN/TN)? Это необратимо.')) return;
+    state.qaLog = [];
+    saveQaLog();
+    renderQaPanel();
+    renderResult();
+  });
+
+  qaAddFnBtn.addEventListener('click', () => {
+    const label = prompt('Что именно пропустил ИИ? (кратко опишите проблему)');
+    if (!label || !label.trim()) return;
+    addQaCase(label.trim(), 'yes', 'no');
+  });
+
+  qaAddTnBtn.addEventListener('click', () => {
+    const label = prompt('Какую область вы проверили и подтверждаете, что там всё верно?');
+    if (!label || !label.trim()) return;
+    addQaCase(label.trim(), 'yes', 'yes');
+  });
+
   analyzeBtn.addEventListener('click', async () => {
     state.status = 'analyzing';
     state.error = null;
@@ -768,6 +865,7 @@
       }
       state.status = 'done';
       setStep(4);
+      registerResultIssuesForQa();
     } catch (err) {
       state.status = 'error';
       state.error = (err && err.message) || 'неизвестная ошибка';
@@ -799,12 +897,23 @@
     if (r.issues && r.issues.length) {
       r.issues.forEach((issue, i) => {
         const dotCls = issue.severity === 'critical' ? 'dot-critical' : issue.severity === 'moderate' ? 'dot-moderate' : 'dot-minor';
+        const qaCase = issue.qaId ? state.qaLog.find((c) => c.id === issue.qaId) : null;
+        const realVal = qaCase ? qaCase.real : null;
+        const realLabel = { no: 'реальная проблема', partial: 'частично / преувеличено', yes: 'ложная тревога' };
+        const qaMarkHtml = !issue.qaId ? '' : realVal
+          ? `<div class="qa-marked qa-marked-${realVal}">Отмечено: ${realLabel[realVal]} <button class="qa-remark-btn" data-remark="${issue.qaId}">изменить</button></div>`
+          : `<div class="qa-mark-buttons" data-qaid="${issue.qaId}">
+              <button data-real="no">✅ Реально</button>
+              <button data-real="partial">〜 Частично</button>
+              <button data-real="yes">❌ Ложная тревога</button>
+            </div>`;
         html += `<div class="issue">
           <div class="issue-num">${String(i + 1).padStart(2, '0')}</div>
           <div class="issue-dot ${dotCls}"></div>
           <div class="issue-body">
             <span class="issue-area">${escapeHtml(issue.area)}</span><span class="issue-cat">${escapeHtml(issue.category)}</span>
             <div class="issue-note">${escapeHtml(sanitizeNote(issue.note))}</div>
+            ${qaMarkHtml}
           </div>
         </div>`;
       });
@@ -812,6 +921,19 @@
       html += `<div class="issue"><div class="issue-body"><div class="issue-note">Существенных расхождений не найдено.</div></div></div>`;
     }
     resultBox.innerHTML = html;
+    resultBox.querySelectorAll('.qa-mark-buttons button').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const qaId = btn.closest('.qa-mark-buttons').dataset.qaid;
+        const c = state.qaLog.find((x) => x.id === qaId);
+        if (c) { c.real = btn.dataset.real; saveQaLog(); renderQaPanel(); renderResult(); }
+      });
+    });
+    resultBox.querySelectorAll('.qa-remark-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const c = state.qaLog.find((x) => x.id === btn.dataset.remark);
+        if (c) { c.real = null; saveQaLog(); renderResult(); }
+      });
+    });
     reportFooter.style.display = 'flex';
   }
 
@@ -860,4 +982,5 @@
   setStep(1);
   renderViewsList();
   renderSpecChecks();
+  renderQaPanel();
 })();
