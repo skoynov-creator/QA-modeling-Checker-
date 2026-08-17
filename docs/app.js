@@ -788,6 +788,7 @@
   function qaPct(v) { return v == null ? '—' : `${Math.round(v * 100)}%`; }
 
   function renderQaPanel() {
+    if (!qaMetrics) return;
     const { M, total, prec, rec, f1, acc } = computeQaMetrics();
     const pending = state.qaLog.filter((c) => !(c.ai && c.real)).length;
     qaMetrics.innerHTML = `
@@ -825,7 +826,7 @@
     saveQaLog();
   }
 
-  qaClearBtn.addEventListener('click', () => {
+  if (qaClearBtn) qaClearBtn.addEventListener('click', () => {
     if (!confirm('Очистить всю накопленную историю оценки точности (TP/FP/FN/TN)? Это необратимо.')) return;
     state.qaLog = [];
     saveQaLog();
@@ -833,13 +834,13 @@
     renderResult();
   });
 
-  qaAddFnBtn.addEventListener('click', () => {
+  if (qaAddFnBtn) qaAddFnBtn.addEventListener('click', () => {
     const label = prompt('Что именно пропустил ИИ? (кратко опишите проблему)');
     if (!label || !label.trim()) return;
     addQaCase(label.trim(), 'yes', 'no');
   });
 
-  qaAddTnBtn.addEventListener('click', () => {
+  if (qaAddTnBtn) qaAddTnBtn.addEventListener('click', () => {
     const label = prompt('Какую область вы проверили и подтверждаете, что там всё верно?');
     if (!label || !label.trim()) return;
     addQaCase(label.trim(), 'yes', 'yes');

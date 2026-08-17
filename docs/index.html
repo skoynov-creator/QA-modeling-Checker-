@@ -16,6 +16,21 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<script>
+window.addEventListener('error', function (e) {
+  var el = document.getElementById('globalErrorBanner');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'globalErrorBanner';
+    el.style.cssText = 'position:fixed;top:0;left:0;right:0;background:#e3665f;color:#fff;padding:10px 16px;' +
+      'font-family:monospace;font-size:12px;z-index:99999;white-space:pre-wrap;line-height:1.5;';
+    document.body.appendChild(el);
+  }
+  el.textContent = 'Ошибка в приложении (не всё могло сработать): ' + e.message +
+    ' [' + (e.filename || '').split('/').pop() + ':' + e.lineno + ']. ' +
+    'Попробуйте обновить страницу (Cmd/Ctrl+Shift+R). Если повторится — сообщите этот текст.';
+});
+</script>
 <div id="app">
 
   <header class="topbar">
@@ -183,6 +198,22 @@
 
         <div id="errorBox"></div>
         <div id="resultBox"></div>
+
+        <div class="qa-panel" id="qaPanel">
+          <div class="qa-head">
+            <span>📊 Оценка точности ИИ (TP/FP/FN/TN)</span>
+            <button id="qaClearBtn" class="qa-clear-btn">Очистить историю</button>
+          </div>
+          <div class="qa-metrics" id="qaMetrics"></div>
+          <div class="qa-add-row">
+            <button id="qaAddFnBtn">+ ИИ это пропустил</button>
+            <button id="qaAddTnBtn">+ Область проверена, всё верно</button>
+          </div>
+          <div class="qa-hint">
+            Отмечайте каждую найденную ИИ проблему выше как «реально» / «частично» / «ложная тревога» —
+            здесь появится готовая статистика. Копится в этом браузере между сессиями, пока не нажмёте «Очистить историю».
+          </div>
+        </div>
       </div>
     </section>
 
